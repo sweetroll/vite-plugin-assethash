@@ -15,6 +15,11 @@ vi.mock('fast-glob', () => ({
 }));
 
 import fastGlob from 'fast-glob';
+import type { UserConfig } from 'vite';
+
+// config is typed as a Vite hook (function or {handler}); this plugin always uses the plain function form.
+const runConfig = (plugin: ReturnType<typeof assetHashPlugin>, userConfig: UserConfig) =>
+    (plugin.config as (config: UserConfig) => UserConfig | undefined)(userConfig);
 
 describe('vite-plugin-assethash', () => {
     it('should have the correct plugin name', () => {
@@ -53,12 +58,12 @@ describe('vite-plugin-assethash', () => {
             }
         };
 
-        const resultConfig = plugin.config(userConfig);
+        const resultConfig = runConfig(plugin, userConfig);
 
         expect(fastGlob.sync).toHaveBeenCalledWith(['./src/**/*']);
         expect(generateFileMap).toHaveBeenCalledWith(['src/file1.jpg', 'src/file2.png']);
-        expect(resultConfig.build.rollupOptions.input).toEqual({
-            existing: '/path/to/existing.js',
+        // Vite merges these into the user's input object
+        expect(resultConfig?.build?.rollupOptions?.input).toEqual({
             '/path/to/file1.jpg': '/path/to/file1.jpg',
             '/path/to/file2.png': '/path/to/file2.png'
         });
@@ -78,13 +83,11 @@ describe('vite-plugin-assethash', () => {
             }
         };
 
-        const resultConfig = plugin.config(userConfig);
+        const resultConfig = runConfig(plugin, userConfig);
 
         expect(fastGlob.sync).toHaveBeenCalledWith(['./empty-pattern/**/*']);
         expect(generateFileMap).toHaveBeenCalledWith([]);
-        expect(resultConfig.build.rollupOptions.input).toEqual({
-            existing: '/path/to/existing.js'
-        });
+        expect(resultConfig).toBeUndefined();
     });
 
     it('should initialize rollupOptions.input if not defined and resolve globs', () => {
@@ -107,11 +110,11 @@ describe('vite-plugin-assethash', () => {
             }
         };
 
-        const resultConfig = plugin.config(userConfig);
+        const resultConfig = runConfig(plugin, userConfig);
 
         expect(fastGlob.sync).toHaveBeenCalledWith(['./src/**/*.js']);
         expect(generateFileMap).toHaveBeenCalledWith(['src/file1.js']);
-        expect(resultConfig.build.rollupOptions.input).toEqual({
+        expect(resultConfig?.build?.rollupOptions?.input).toEqual({
             file1: '/path/to/file1.js'
         });
     });
@@ -127,6 +130,21 @@ describe('vite-plugin-assethash', () => {
             build: {}
         };
 
-        expect(() => plugin.config(userConfig)).toThrow('Failed to generate file map');
+        expect(() => runConfig(plugin, userConfig)).toThrow('Failed to generate file map');
+    });
+
+    it.each([
+        ['a string', 'index.html'],
+        ['an array', ['index.html']],
+        ['a Vite 8 rolldownOptions array', undefined]
+    ])('should return an array of paths when the user input is %s', (_label, input) => {
+        (fastGlob.sync as ReturnType<typeof vi.fn>).mockImplementation(() => ['src/file1.png']);
+        (generateFileMap as ReturnType<typeof vi.fn>).mockImplementation(() => ({ 'src/file1.png': 'src/file1.png' }));
+
+        const plugin = assetHashPlugin({ inputs: ['./src/*'] });
+        const build =
+            input === undefined ? { rolldownOptions: { input: ['index.html'] } } : { rollupOptions: { input } };
+
+        expect(runConfig(plugin, { build })?.build?.rollupOptions?.input).toEqual(['src/file1.png']);
     });
 });
