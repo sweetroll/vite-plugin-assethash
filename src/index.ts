@@ -1,4 +1,4 @@
-import type { UserConfig } from 'vite';
+import type { Plugin } from 'vite';
 import fastGlob from 'fast-glob';
 import generateFileMap from './generate-file-map.js';
 
@@ -6,7 +6,7 @@ type Props = {
     inputs: string[];
 };
 
-export default function assetHashPlugin(options: Props) {
+export default function assetHashPlugin(options: Props): Plugin {
     const { inputs } = options;
 
     if (!inputs || !Array.isArray(inputs)) {
@@ -15,20 +15,16 @@ export default function assetHashPlugin(options: Props) {
 
     return {
         name: 'vite-plugin-assethash',
-        config: (userConfig: UserConfig) => {
-            // Resolve glob patterns and generate the file map
-            const resolvedPaths = fastGlob.sync(inputs);
-            const fileMap = generateFileMap(resolvedPaths);
+        config(userConfig) {
+            const fileMap = generateFileMap(fastGlob.sync(inputs));
+            if (Object.keys(fileMap).length === 0) return;
 
-            // Merge file map into Vite's rollupOptions.input
-            const rollupOptions = userConfig.build?.rollupOptions || {};
-            rollupOptions.input = { ...((rollupOptions.input as Record<string, string>) || {}), ...fileMap };
+            // Return only the new entries: Vite merges them into the user's input (objects deep-merge, arrays concat).
+            // Vite 8 reads rollupOptions as an alias of rolldownOptions, so this works on 6, 7 and 8.
+            const existing = userConfig.build?.rolldownOptions?.input ?? userConfig.build?.rollupOptions?.input;
+            const input = typeof existing === 'string' || Array.isArray(existing) ? Object.values(fileMap) : fileMap;
 
-            return {
-                build: {
-                    rollupOptions
-                }
-            };
+            return { build: { rollupOptions: { input } } };
         }
     };
 }
